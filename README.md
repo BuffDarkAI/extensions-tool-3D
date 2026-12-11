@@ -5,7 +5,7 @@ Extension cho Chrome/Edge, thêm các công cụ fit cuboid nhanh vào giao di�
 ## Cài extension (Chrome, Edge)
 
 1. Mở `chrome://extensions` (Edge: `edge://extensions`), bật **Developer mode** (góc trên bên phải).
-2. Bấm **Load unpacked**, chọn thư mục `dist/cvat3d-cuboid-helper` (hoặc thư mục giải nén từ file `cvat3d-cuboid-helper-0.4.0.zip`). Chọn thư mục, không chọn file bên trong.
+2. Bấm **Load unpacked**, chọn thư mục `dist/cvat3d-cuboid-helper` (hoặc thư mục giải nén từ file `cvat3d-cuboid-helper-0.5.0.zip`). Chọn thư mục, không chọn file bên trong.
 3. Bấm biểu tượng ghim (🧩) trên thanh công cụ và ghim **CVAT 3D Cuboid Helper** để bấm mở popup cho nhanh.
 4. Mở (hoặc F5) trang job 3D. Bấm vào biểu tượng của extension: popup hiện **Đã kết nối job 3D · ... điểm** là xong.
 
@@ -24,6 +24,7 @@ Bấm vào biểu tượng của extension để mở popup. Đổi công tắc 
 | **Tự dính mặt đất** | bật | Dời, kéo, tạo hay dán cuboid thì đáy tự căn sát mặt đường, không bay lên được. Cũng bật/tắt được bằng phím J. |
 | **Tự gom cụm track ở frame sau** | bật | Chỉnh một track xong, sang frame sau tool tự dời track đó tới cụm điểm của vật (giữ kích thước) và lưu keyframe. Xem phần "Tự gom track ở frame sau". |
 | **Áp kích thước track cho mọi keyframe** | bật | Đổi L/W/H ở một keyframe thì các keyframe khác của track đổi theo. |
+| **Quay đầu hàng loạt** | bật | Bấm E quay một track thì mọi keyframe của track quay theo. Tắt thì chỉ quay frame đang xem. Xem phần "Quay đầu (phím E)". |
 
 **Đồng nhất kích thước keyframe track** (2 nút trong popup):
 
@@ -49,7 +50,7 @@ Popup cũng cho biết trạng thái trang đang mở: đã kết nối job 3D (
 | **S / A** | như trên | Thu mặt dưới / mặt trái vào trong 2 cm (mặt dịch lên / sang phải) |
 | **Shift + WASD** | như trên | Đảo lại: Shift+W/D thu mặt trên/phải, Shift+S/A nới mặt dưới/trái |
 | **Q** | chuột ở trên view Top | Xoay yaw −1° (giữ Shift: −0,2°) |
-| **E** | chuột ở trên view Top | Xoay +90° (Shift+E: −90°). L và W đổi chỗ cho nhau nên khung đáy giữ nguyên, chỉ đổi hướng đầu xe. |
+| **E** | khi đang chọn 1 cuboid, chuột ở view 2D hay 3D đều được | Quay đầu +90° (Shift+E: −90°, bấm 2 lần: 180°). L và W đổi chỗ cho nhau nên khung đáy giữ nguyên, chỉ đổi hướng đầu xe. Xem phần "Quay đầu (phím E)". |
 | **↑ ↓ ← →** | chuột ở trên view Top, Side hoặc Front | Dời cuboid 5 cm theo hướng mũi tên trên màn hình (giữ Shift: 1 cm). Kích thước và góc giữ nguyên. Khi khoá sát mặt đất bật, chỉ dời theo mặt ngang và đáy luôn sát đất (↑/↓ ở view Side/Front không có tác dụng). |
 | **] / [** | trong job 3D | Điểm to hơn / nhỏ hơn (nhớ cho lần sau) |
 | **B** | trong job 3D | Đổi độ sáng điểm: 0 (gốc) → 1 → 2 → 3 |
@@ -58,7 +59,18 @@ Khi chuột ở trên 3 view nhỏ, script chặn các phím này nên **D khôn
 
 **Cuboid dạng track:** G, Ctrl+click (khi fit lại cuboid đang chọn) và G trên view Top/Side/Front **không đổi kích thước** nữa. Tool chỉ dời cuboid tới chỗ có nhiều điểm của vật nhất, đáy đặt sát mặt đất. Shift+G ở view Top thì xoay lại nữa, vẫn giữ kích thước. Cuboid dạng shape vẫn fit cả kích thước như trên.
 
-**Đổi kích thước track ở 1 keyframe là đủ:** khi bạn đổi L, W hoặc H của một track ở một frame (bằng WASD, hoặc kéo cạnh như bình thường của CVAT), tool áp kích thước mới cho **mọi keyframe khác** của track đó. Tool chờ 0,8 giây sau lần bấm cuối rồi mới áp, nên bấm WASD liên tục chỉ áp một lần. Ở mỗi keyframe, mặt phía LiDAR giữ nguyên, mặt khuất nới hoặc thu theo, đáy giữ nguyên độ cao. Xoay 90° bằng E chỉ đổi chỗ L và W, kích thước thật không đổi, nên không áp. Keyframe đang khoá (lock) được bỏ qua. Ô thông báo cho biết đã áp cho bao nhiêu keyframe. Mỗi keyframe được sửa là một bước Ctrl+Z riêng.
+**Đổi kích thước track ở 1 keyframe là đủ:** khi bạn đổi L, W hoặc H của một track ở một frame (bằng WASD, hoặc kéo cạnh như bình thường của CVAT), tool áp kích thước mới cho **mọi keyframe khác** của track đó. Tool chờ 0,8 giây sau lần bấm cuối rồi mới áp, nên bấm WASD liên tục chỉ áp một lần. Ở mỗi keyframe, mặt phía LiDAR giữ nguyên, mặt khuất nới hoặc thu theo, đáy giữ nguyên độ cao. Xoay 90° bằng E chỉ đổi chỗ L và W, kích thước thật không đổi, nên không áp. Nếu frame đang sửa và một keyframe khác quay đầu lệch nhau 90°, keyframe đó nhận L và W đổi chỗ cho đúng trục. Keyframe outside cũng được áp, vì CVAT nội suy kích thước tới nó. Keyframe đang khoá (lock) được bỏ qua. Ô thông báo cho biết đã áp cho bao nhiêu keyframe. Mỗi keyframe được sửa là một bước Ctrl+Z riêng.
+
+## Quay đầu (phím E)
+
+Bấm vào cuboid để chọn, rồi bấm **E** (+90°) hoặc **Shift+E** (−90°). Chuột ở view 3D, Top, Side hay Front đều được. Quay đầu 180° thì bấm E hai lần.
+
+Với cuboid dạng **track**, CVAT nội suy kích thước và góc giữa 2 keyframe. Nếu chỉ một keyframe bị quay, L và W ở các frame bên cạnh sẽ biến dạng dần. Tool xử lý theo công tắc **Quay đầu hàng loạt**:
+
+- **Bật** (mặc định): mọi keyframe của track, trước và sau frame đang xem, quay cùng một góc. Không keyframe nào được thêm, không frame nào đổi kích thước thật.
+- **Tắt**: chỉ frame đang xem quay. Nếu cần, tool ghim frame liền trước và liền sau thành keyframe (giữ hướng cũ) để các frame khác không bị ảnh hưởng. Nếu track không có keyframe nào phía sau thì các frame sau đi theo hướng mới như bình thường của CVAT.
+
+Mỗi keyframe được quay hoặc ghim là một bước Ctrl+Z riêng. Muốn quay ngược lại cả track khi đang bật hàng loạt, bấm **Shift+E** là nhanh nhất. Track đang khoá (lock) không quay được.
 
 ## Tự gom track ở frame sau
 
@@ -79,7 +91,7 @@ Trong Console: `cuboidHelper.check().followedTracks` là các track đang theo, 
 
 Không cài được extension thì vẫn dùng được file `cvat3d-cuboid-helper.user.js`:
 
-- **Dán vào Console:** mở job 3D, F12, tab Console, dán toàn bộ file rồi Enter. Phải dán lại sau mỗi lần F5. Không có popup: bật/tắt bằng `cuboidHelper.set({ groundLock: true, autoTrack: false, trackSyncSize: true })`, đồng nhất tất cả track bằng `cuboidHelper.unifyAll()`.
+- **Dán vào Console:** mở job 3D, F12, tab Console, dán toàn bộ file rồi Enter. Phải dán lại sau mỗi lần F5. Không có popup: bật/tắt bằng `cuboidHelper.set({ groundLock: true, autoTrack: false, trackSyncSize: true, batchTurn: true })`, đồng nhất tất cả track bằng `cuboidHelper.unifyAll()`.
 - **Tampermonkey:** làm theo các bước dưới.
 
 ### Cài bằng Tampermonkey
@@ -95,7 +107,7 @@ Không cài được extension thì vẫn dùng được file `cvat3d-cuboid-hel
    ```js
    cuboidHelper.check()
    ```
-   Kết quả đúng là `store`, `canvas3d`, `viewImpl` đều `true`, và `cloudPoints` lớn hơn 0 (khoảng 30.000 điểm với dữ liệu kiểu nuScenes). `groundLock`, `autoTrack`, `trackSyncSize` là 3 công tắc, `groundSnaps` là số lần tool đã đặt cuboid xuống đất.
+   Kết quả đúng là `store`, `canvas3d`, `viewImpl` đều `true`, và `cloudPoints` lớn hơn 0 (khoảng 30.000 điểm với dữ liệu kiểu nuScenes). `groundLock`, `autoTrack`, `trackSyncSize`, `batchTurn` là 4 công tắc, `groundSnaps` là số lần tool đã đặt cuboid xuống đất.
 
 ## Quy trình gán nhãn đề xuất
 
@@ -213,7 +225,7 @@ Chạy `node test/fit.test.js`. Các số dưới đây đo khi tắt khoảng h
 
 Dữ liệu thật sẽ kém hơn: xe không phải hộp vuông, có gương, kính bị tia xuyên qua, mặt đất gồ ghề, và có điểm của xe khác. Với các trường hợp "chỉ thấy 1 mặt", kích thước của mặt khuất **là đoán theo class, không phải đo được**.
 
-`node test/browser.test.js` chạy cả phần trình duyệt của script với một CVAT giả (store Redux, canvas, camera, scene three.js giả): phím G, Ctrl+click tạo/fit lại cuboid, Shift+kéo, khoá mặt đất, phím J, WASD, mũi tên, track, tự gom track qua nhiều frame (xe chạy 0,6 m mỗi frame: keyframe đúng tới 2 cm), phím U đồng nhất kích thước keyframe, và `extension/bridge.js` với `chrome.storage` giả (popup đổi công tắc, phím J lưu về extension, popup hỏi trạng thái, nút đồng nhất tất cả track). Test này chỉ bắt lỗi trong code của script. CVAT giả được viết theo cách script đoán CVAT hoạt động, nên không thay được việc thử trên CVAT thật.
+`node test/browser.test.js` chạy cả phần trình duyệt của script với một CVAT giả (store Redux, canvas, camera, scene three.js giả): phím G, Ctrl+click tạo/fit lại cuboid, Shift+kéo, khoá mặt đất, phím J, WASD, mũi tên, track, tự gom track qua nhiều frame (xe chạy 0,6 m mỗi frame: keyframe đúng tới 2 cm), phím U đồng nhất kích thước keyframe, quay đầu E (hàng loạt và từng frame, CVAT giả nội suy như cvat-core), và `extension/bridge.js` với `chrome.storage` giả (popup đổi công tắc, phím J lưu về extension, popup hỏi trạng thái, nút đồng nhất tất cả track). Test này chỉ bắt lỗi trong code của script. CVAT giả được viết theo cách script đoán CVAT hoạt động, nên không thay được việc thử trên CVAT thật.
 
 ## Giới hạn và lưu ý
 

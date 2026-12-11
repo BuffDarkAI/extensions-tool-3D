@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CVAT 3D Cuboid Helper (auto-fit + WASD)
 // @namespace    tool_3d
-// @version      0.4.0
+// @version      0.5.0
 // @description  Tự fit cuboid theo cụm điểm (G, Ctrl+click), gom lại theo view 2D, giữ cuboid sát mặt đất, nới/thu từng mặt bằng WASD trong CVAT 3D.
 // @match        http://localhost:8080/*
 // @match        http://127.0.0.1:8080/*
@@ -31,13 +31,14 @@
 //                  Chỉnh 1 track xong, sang frame sau tool tự gom cụm (dời) track đó và lưu thành keyframe.
 //   U            : đồng nhất kích thước mọi keyframe của track đang chọn theo kích thước ở frame đang xem
 //                  (popup có thêm nút đồng nhất tất cả track trong job, theo trung vị các keyframe)
-//   Bật/tắt: popup của extension (tự dính mặt đất, tự gom track frame sau, áp kích thước track),
-//                  hoặc trong Console: cuboidHelper.set({ groundLock: true, autoTrack: false, trackSyncSize: true })
+//   Bật/tắt: popup của extension (tự dính mặt đất, tự gom track frame sau, áp kích thước track, quay đầu hàng loạt),
+//                  hoặc trong Console: cuboidHelper.set({ groundLock: true, autoTrack: false, trackSyncSize: true, batchTurn: true })
 //   W / D        : (chuột trên view Top/Side/Front) nới mặt trên / mặt phải ra ngoài
 //   S / A        : thu mặt dưới / mặt trái vào trong (mặt dịch lên / sang phải)
 //   Shift+WASD   : đảo lại (Shift+W/D thu mặt trên/phải, Shift+S/A nới mặt dưới/trái)
 //   Q            : (chỉ ở view Top) xoay yaw −1°, Shift: −0.2°
-//   E            : (chỉ ở view Top) xoay +90° (Shift+E: −90°), đổi chỗ L và W nên khung đáy giữ nguyên
+//   E            : (chọn cuboid là bấm được, chuột ở view 2D hay 3D đều được) quay đầu +90° (Shift+E: −90°), đổi chỗ
+//                  L và W nên khung đáy giữ nguyên. Track: quay cả mọi keyframe (tắt "quay đầu hàng loạt": chỉ frame này)
 //   ↑ ↓ ← →      : (chuột trên view Top/Side/Front) dời cuboid 5 cm theo hướng phím, Shift: 1 cm
 //   ] / [        : điểm to hơn / nhỏ hơn
 //   B            : đổi độ sáng điểm (0 = gốc, 1, 2, 3)
@@ -45,7 +46,7 @@
 (function () {
 function main() {
   'use strict';
-  const VERSION = '0.4.0';
+  const VERSION = '0.5.0';
 
   // ---------------------------------------------------------------- config
   const CFG = {
@@ -89,6 +90,7 @@ function main() {
     TRACK_SEARCH: 1.0,     // m, cuboid dạng track: tìm điểm trong cuboid nới thêm chừng này (sang frame mới cuboid thường lệch chỗ)
     TRACK_SYNC_SIZE: true, // đổi L/W/H ở 1 keyframe của track thì áp cho mọi keyframe khác của track đó
     TRACK_SYNC_DELAY: 800, // ms, chờ ngần này sau lần đổi kích thước cuối (bấm WASD liên tục) rồi mới áp
+    BATCH_TURN: true,      // E (quay đầu) 1 track thì quay mọi keyframe của track; false: chỉ frame đang xem
     AUTO_TRACK: true,      // chỉnh 1 track xong, sang frame sau tự gom cụm (dời) track đó rồi lưu keyframe
     AUTO_TRACK_MAX_MOVE: 3.0, // m, phải dời xa hơn chừng này so với vị trí đoán trước: dừng theo track đó
     AUTO_TRACK_MIN_POINTS: 8, // cụm ít điểm hơn: dừng theo track đó
@@ -800,6 +802,41 @@ function main() {
     return q;
   }
 
+  // Quay đầu: xoay deg = ±90°, đổi chỗ L và W nên khung đáy giữ nguyên
+  function turnPoints(p, deg) {
+    const q = p.slice();
+    q[5] = normAngle(p[5] + (deg * Math.PI) / 180);
+    [q[6], q[7]] = [p[7], p[6]];
+    return q;
+  }
+
+  // Từ yaw a sang yaw b có phải bước quay 90° (chứ không phải 0° hay 180°) không?
+  function isQuarter(a, b) {
+    const d = Math.abs(normAngle(b - a));
+    return d > Math.PI / 4 && d < (3 * Math.PI) / 4;
+  }
+
+  /**
+   * Các keyframe có L/W đổi chỗ so với frame ref (1 trong 2 bên đã quay đầu bằng E, bên kia chưa).
+   * list: [{ f, p (points) }] theo frame tăng dần. ref: { f, yaw, dims }. Đi từ ref ra 2 phía, đếm các bước 90°
+   * giữa 2 keyframe liền nhau: lẻ, và L/W cũng giống kích thước ref khi đổi chỗ, thì là đổi chỗ. Xe rẽ thật 90°
+   * (L, W không đổi chỗ) không bị tính. Trả về Set các frame.
+   */
+  function swappedFrames(list, ref) {
+    const out = new Set();
+    const [L, W] = ref.dims;
+    for (const side of [list.filter((k) => k.f < ref.f).reverse(), list.filter((k) => k.f > ref.f)]) {
+      let odd = false, yaw = ref.yaw;
+      for (const { f, p } of side) {
+        if (isQuarter(yaw, p[5])) odd = !odd;
+        yaw = p[5];
+        const same = Math.abs(p[6] - L) + Math.abs(p[7] - W), swap = Math.abs(p[6] - W) + Math.abs(p[7] - L);
+        if (odd && swap <= same + 1e-6) out.add(f);
+      }
+    }
+    return out;
+  }
+
   // Track: giữ L, W, H và góc của box, chỉ dời tới chỗ nhiều điểm nhất của cụm idx, đáy đặt trên mặt đất
   function moveOnly(pos, count, box, idx, ground, cfg, sensor, notes) {
     const pl = placeFixed(pos, idx, box, [0, 1], cfg, sensor);
@@ -1203,7 +1240,7 @@ function main() {
 
   const core = {
     CFG, PRIORS, rotMat, fitGround, localGround, groundAt, snapZ, growCluster, lshapeTheta, extendAway,
-    fitCuboid, fitAtPoint, refine2D, placeFixed, yawNear, resizeKeepVisible, findPrior, normAngle, mul4, inv4, unprojectRay,
+    fitCuboid, fitAtPoint, refine2D, placeFixed, yawNear, resizeKeepVisible, turnPoints, swappedFrames, findPrior, normAngle, mul4, inv4, unprojectRay,
     pickPoint, rayBoxHit, rayPlaneZ, boxEdges,
   };
   if (typeof module !== 'undefined' && module.exports) { module.exports = core; return; }
@@ -1332,14 +1369,21 @@ function main() {
     const saved = await state.save();
     let history;
     try { history = await ctx.st.annotation.job.instance.actions.get(); } catch (e) { /* bỏ qua */ }
-    ctx.store.dispatch({ type: 'UPDATE_ANNOTATIONS_SUCCESS', payload: { states: [saved], history } });
+    dispatchStates([saved], history);
+  }
+
+  // Reducer của CVAT tính Math.max(zLayer.max, payload.maxZ): thiếu minZ/maxZ thì zLayer thành NaN
+  function dispatchStates(states, history) {
+    const z = (store.getState().annotation.annotations || {}).zLayer || {};
+    const num = (v) => (Number.isFinite(v) ? v : 0);
+    store.dispatch({ type: 'UPDATE_ANNOTATIONS_SUCCESS', payload: { states, history, minZ: num(z.min), maxZ: num(z.max) } });
   }
 
   // Lưu points mới cho state (mặc định: cuboid đang chọn)
   function commit(ctx, points, state = ctx.state) {
     if (isTrack(state)) {
       // Đổi kích thước 1 track (vd. WASD): hẹn áp kích thước mới cho mọi keyframe khác
-      if (isSizeChange(state.points, points)) scheduleTrackSize(state.clientID, points.slice(6, 9));
+      if (isSizeChange(state.points, points)) scheduleTrackSize(state.clientID, state.points, points);
       // Bạn vừa chỉnh track này: sang frame sau tự gom cụm cho nó (không tính lần tự gom của chính tool)
       if (!autoCommitting) markFollow(state, points);
     }
@@ -1391,7 +1435,7 @@ function main() {
     }, 800);
   }
 
-  const busy = () => pending && Date.now() - pending.t < 500;
+  const busy = () => turning || unifying || (pending && Date.now() - pending.t < 500);
 
   // ------------------------------------------------------------- views / keys
   const mouse = { x: -1, y: -1 };
@@ -1605,8 +1649,9 @@ function main() {
     groundLock: 'Tự dính mặt đất',
     autoTrack: 'Tự gom track ở frame sau',
     trackSyncSize: 'Áp kích thước track cho mọi keyframe',
+    batchTurn: 'Quay đầu hàng loạt (mọi keyframe của track)',
   };
-  const SET = { groundLock: true, autoTrack: CFG.AUTO_TRACK, trackSyncSize: CFG.TRACK_SYNC_SIZE };
+  const SET = { groundLock: true, autoTrack: CFG.AUTO_TRACK, trackSyncSize: CFG.TRACK_SYNC_SIZE, batchTurn: CFG.BATCH_TURN };
   try {
     const saved = JSON.parse(localStorage.getItem(SETTINGS_LS) || '{}');
     if (!('groundLock' in saved) && localStorage.getItem('cuboidHelperGroundLock') === '0') saved.groundLock = false; // bản cũ
@@ -1664,7 +1709,7 @@ function main() {
       try { snapInPlace(d.points, 'Di chuyển'); } catch (err) { console.warn('[cuboid-helper] không đặt được sát đất:', err); }
     }
     if (isTrack(d.state)) {
-      if (isSizeChange(d.state.points, d.points)) scheduleTrackSize(d.state.clientID, d.points.slice(6, 9));
+      if (isSizeChange(d.state.points, d.points)) scheduleTrackSize(d.state.clientID, d.state.points, d.points);
       markFollow(d.state, d.points);
     }
   }, true);
@@ -1686,20 +1731,41 @@ function main() {
     return f ? f.number : null;
   };
 
-  const sizeTimers = {};
+  // Mọi việc sửa nhiều keyframe qua API (áp kích thước, đồng nhất, quay đầu) chạy lần lượt, không xen kẽ nhau
+  let opQueue = Promise.resolve(), opsRunning = 0;
+  function enqueue(fn) {
+    opsRunning++;
+    const r = opQueue.then(fn);
+    opQueue = r.catch(() => {}).then(() => { opsRunning--; });
+    return r;
+  }
+
+  // id -> { frame, yaw, from (L, W, H trước loạt sửa), dims (sau), timer }
+  const sizeJobs = new Map();
   let sizeSyncCount = 0;
-  function scheduleTrackSize(id, dims) {
+  function scheduleTrackSize(id, oldPoints, points) {
     if (!SET.trackSyncSize) return;
     const frame = currentFrame();
     if (frame == null) return;
-    clearTimeout(sizeTimers[id]);
-    sizeTimers[id] = setTimeout(() => {
-      delete sizeTimers[id];
-      syncTrackSize(id, frame, dims).catch((err) => {
-        console.warn('[cuboid-helper] đồng bộ kích thước track lỗi:', err);
-        toast('Không áp được kích thước cho các keyframe khác: ' + err.message, true, 5000);
-      });
-    }, CFG.TRACK_SYNC_DELAY);
+    let j = sizeJobs.get(id);
+    if (j && j.frame !== frame) { flushTrackSize(id); j = null; }
+    if (!j) sizeJobs.set(id, (j = { frame, from: oldPoints.slice(6, 9) }));
+    clearTimeout(j.timer);
+    j.yaw = points[5];
+    j.dims = points.slice(6, 9);
+    j.timer = setTimeout(() => flushTrackSize(id), CFG.TRACK_SYNC_DELAY);
+  }
+
+  // Áp ngay kích thước đang chờ của track id (trước khi quay đầu, khi sang frame khác...)
+  function flushTrackSize(id) {
+    const j = sizeJobs.get(id);
+    if (!j) return;
+    clearTimeout(j.timer);
+    sizeJobs.delete(id);
+    enqueue(() => syncTrackSize(id, j)).catch((err) => {
+      console.warn('[cuboid-helper] đồng bộ kích thước track lỗi:', err);
+      toast('Không áp được kích thước cho các keyframe khác: ' + err.message, true, 5000);
+    });
   }
 
   // API annotations của cvat-core (job đang mở), hoặc null
@@ -1709,15 +1775,17 @@ function main() {
     return job && job.annotations && typeof job.annotations.get === 'function' ? job : null;
   }
 
+  // ObjectState của track id ở frame f, hoặc null
+  const stateAt = async (job, id, f) => ((await job.annotations.get(f, true, [])) || []).find((x) => x.clientID === id) || null;
+
   // Các keyframe (ObjectState) của track id: đi theo keyframes.first -> next -> ... của cvat-core
   async function trackKeyframes(job, id, fromFrame) {
-    const stateAt = async (f) => ((await job.annotations.get(f, true, [])) || []).find((x) => x.clientID === id) || null;
-    const cur = await stateAt(fromFrame);
+    const cur = await stateAt(job, id, fromFrame);
     if (!cur || !cur.keyframes) return null;
     const keys = [];
     let f = cur.keyframes.first != null ? cur.keyframes.first : fromFrame, guard = 0;
     while (f != null && guard++ < 10000) {
-      const s = f === fromFrame ? cur : await stateAt(f);
+      const s = f === fromFrame ? cur : await stateAt(job, id, f);
       if (!s) break;
       if (s.keyframe) keys.push({ f, s });
       const next = s.keyframes ? s.keyframes.next : null;
@@ -1726,14 +1794,17 @@ function main() {
     return keys;
   }
 
-  // Đặt kích thước dims cho các keyframe (bỏ qua frame skipFrame, keyframe outside, keyframe khoá)
-  async function applyTrackSize(keys, dims, skipFrame = null) {
+  // Đặt kích thước dims cho các keyframe (bỏ qua frame skipFrame, keyframe khoá). Keyframe outside cũng đổi: CVAT nội suy
+  // kích thước từ keyframe trước tới nó, để nguyên thì các frame ngay trước đó bị méo.
+  // swapped: các frame có L/W đổi chỗ so với dims (swappedFrames).
+  async function applyTrackSize(keys, dims, swapped, skipFrame = null) {
     let changed = 0, locked = 0;
     for (const { f, s } of keys) {
-      if (f === skipFrame || s.outside) continue;
-      if (![6, 7, 8].some((k) => Math.abs(s.points[k] - dims[k - 6]) > 1e-6)) continue;
+      if (f === skipFrame) continue;
+      const d = swapped.has(f) ? [dims[1], dims[0], dims[2]] : dims;
+      if (![6, 7, 8].some((k) => Math.abs(s.points[k] - d[k - 6]) > 1e-6)) continue;
       if (s.lock) { locked++; continue; }
-      s.points = resizeKeepVisible(s.points, dims);
+      s.points = resizeKeepVisible(s.points, d);
       await s.save();
       changed++;
     }
@@ -1741,24 +1812,28 @@ function main() {
     return { changed, locked };
   }
 
+  const asList = (keys) => keys.map(({ f, s }) => ({ f, p: s.points }));
+
   // Sau khi sửa keyframe qua API: cập nhật cuboid ở frame đang xem và danh sách hoàn tác (Ctrl+Z) trên giao diện
   async function refreshStates(job, ids) {
     try {
       const f = currentFrame();
       const fresh = f == null ? [] : ((await job.annotations.get(f, false, [])) || []).filter((x) => ids.has(x.clientID));
       const history = await job.actions.get();
-      store.dispatch({ type: 'UPDATE_ANNOTATIONS_SUCCESS', payload: { states: fresh, history } });
+      dispatchStates(fresh, history);
     } catch (err) { /* bỏ qua */ }
   }
 
-  // Áp L/W/H cho mọi keyframe (trừ frame vừa sửa) của track id
-  async function syncTrackSize(id, frame, dims) {
+  // Áp L/W/H cho mọi keyframe (trừ frame vừa sửa) của track id. Keyframe nào đã quay đầu khác frame vừa sửa (so theo
+  // kích thước TRƯỚC khi sửa) thì nhận L, W đổi chỗ.
+  async function syncTrackSize(id, { frame, yaw, from, dims }) {
     const job = getJob();
     if (!job) { toast('Không đọc được các keyframe của track trên CVAT này: chỉ frame vừa sửa đổi kích thước.', true, 5000); return; }
     const keys = await trackKeyframes(job, id, frame);
     if (!keys) { toast('Không đọc được các keyframe của track.', true); return; }
-    const { changed, locked } = await applyTrackSize(keys, dims, frame);
-    await refreshStates(job, new Set());
+    const swapped = swappedFrames(asList(keys), { f: frame, yaw, dims: from });
+    const { changed, locked } = await applyTrackSize(keys, dims, swapped, frame);
+    await refreshStates(job, currentFrame() === frame ? new Set() : new Set([id]));
     if (changed || locked) {
       toast(`Track #${id}: áp L ${dims[0].toFixed(2)} W ${dims[1].toFixed(2)} H ${dims[2].toFixed(2)} cho ${changed} keyframe khác` +
         (locked ? ` (bỏ qua ${locked} keyframe đang khoá)` : ''), false, 3500);
@@ -1780,10 +1855,13 @@ function main() {
     if (unifying) return { ok: false, message: 'Đang đồng nhất, chờ xong rồi làm lại.' };
     unifying = true;
     try {
-      const id = ctx.state.clientID, dims = ctx.state.points.slice(6, 9);
-      const keys = await trackKeyframes(job, id, currentFrame());
+      const id = ctx.state.clientID, frame = currentFrame();
+      const yaw = ctx.state.points[5], dims = ctx.state.points.slice(6, 9);
+      flushTrackSize(id);
+      const keys = await enqueue(() => trackKeyframes(job, id, frame));
       if (!keys) return { ok: false, message: 'Không đọc được các keyframe của track.' };
-      const { changed, locked } = await applyTrackSize(keys, dims);
+      const swapped = swappedFrames(asList(keys), { f: frame, yaw, dims });
+      const { changed, locked } = await enqueue(() => applyTrackSize(keys, dims, swapped));
       await refreshStates(job, new Set([id]));
       return {
         ok: true,
@@ -1808,8 +1886,12 @@ function main() {
         const keys = await trackKeyframes(job, t.clientID, frame);
         const live = keys ? keys.filter((k) => !k.s.outside) : [];
         if (live.length < 2) continue;
-        const dims = [6, 7, 8].map((k) => median(live.map((x) => x.s.points[k])));
-        const r = await applyTrackSize(keys, dims);
+        // Keyframe đã quay đầu khác keyframe đầu tiên: đổi chỗ L/W lại cho cùng trục rồi mới lấy trung vị
+        const p0 = live[0].s.points;
+        const swapped = swappedFrames(asList(keys), { f: live[0].f, yaw: p0[5], dims: p0.slice(6, 9) });
+        const own = (x, k) => x.s.points[k < 8 && swapped.has(x.f) ? 13 - k : k];
+        const dims = [6, 7, 8].map((k) => median(live.map((x) => own(x, k))));
+        const r = await enqueue(() => applyTrackSize(keys, dims, swapped));
         if (r.changed) { tracks++; ids.add(t.clientID); }
         changed += r.changed;
         locked += r.locked;
@@ -1832,6 +1914,88 @@ function main() {
       console.warn('[cuboid-helper] lệnh lỗi:', err);
       return { ok: false, message: 'Lỗi: ' + err.message };
     }
+  }
+
+  // ------------------------------------------- quay đầu (phím E)
+  // E xoay 90° và đổi chỗ L/W. CVAT nội suy tuyến tính L, W, góc giữa 2 keyframe, nên track chỉ quay 1 keyframe thì các
+  // frame trước và sau nó méo dần. Quay hàng loạt: quay mọi keyframe như nhau. Tắt: chỉ quay frame đang xem, ghim
+  // frame liền trước và liền sau (giữ hướng cũ) thành keyframe để các frame khác không bị ảnh hưởng.
+  let turning = false;
+  const turnMsg = (deg, p) => `Quay ${deg > 0 ? '+' : ''}${deg}° · yaw ${((p[5] * 180) / Math.PI).toFixed(1)}° · L ${p[6].toFixed(2)} W ${p[7].toFixed(2)}`;
+
+  // Quay mọi keyframe (trừ frame đang xem, đã quay rồi) của track
+  async function turnKeyframes(job, id, frame, deg) {
+    const keys = await trackKeyframes(job, id, frame);
+    if (!keys) throw new Error('không đọc được các keyframe của track');
+    let changed = 0, locked = 0;
+    for (const { f, s } of keys) {
+      if (f === frame) continue;
+      if (s.lock) { locked++; continue; }
+      s.points = turnPoints(s.points, deg);
+      await s.save();
+      changed++;
+    }
+    await refreshStates(job, currentFrame() === frame ? new Set() : new Set([id]));
+    return { changed, locked };
+  }
+
+  // Ghim frame liền trước/liền sau frame này thành keyframe (giữ nguyên vị trí, hướng, kích thước đang nội suy).
+  // Bỏ qua phía nào đã lệch 90° so với frame này: quay frame này là để khớp lại với phía đó.
+  async function pinAround(job, id, frame) {
+    const cur = await stateAt(job, id, frame);
+    if (!cur || !cur.keyframes) throw new Error('không đọc được các keyframe của track');
+    let pinned = 0;
+    for (const [end, dir] of [[cur.keyframes.prev, -1], [cur.keyframes.next, 1]]) {
+      if (end == null) continue;
+      const k = await stateAt(job, id, end);
+      if (!k || isQuarter(k.points[5], cur.points[5])) continue;
+      for (let f = frame + dir; f !== end; f += dir) {
+        const s = await stateAt(job, id, f);
+        if (!s) continue; // frame bị xoá: lấy frame kế tiếp
+        if (!s.outside && !s.keyframe) { s.keyframe = true; await s.save(); pinned++; }
+        break;
+      }
+    }
+    return pinned;
+  }
+
+  async function doTurn(ctx, deg) {
+    const id = ctx.state.clientID, frame = currentFrame();
+    if (ctx.state.lock) { toast('Cuboid đang khoá (lock): mở khoá rồi quay đầu.', true); return; }
+    const pts = turnPoints(ctx.state.points, deg);
+    const job = isTrack(ctx.state) && frame != null ? getJob() : null;
+    if (!job) {
+      commit(ctx, pts);
+      toast(turnMsg(deg, pts) + (isTrack(ctx.state) ? '\n⚠ Không đọc được các keyframe của track: chỉ frame này quay.' : ''), false, 1500);
+      return;
+    }
+    turning = true;
+    let turned = false;
+    try {
+      flushTrackSize(id); // kích thước đang chờ áp: áp xong mới quay
+      if (SET.batchTurn) {
+        commit(ctx, pts);
+        turned = true;
+        const { changed, locked } = await enqueue(() => turnKeyframes(job, id, frame, deg));
+        toast(`${turnMsg(deg, pts)}\nTrack #${id}: quay cả ${changed} keyframe khác` +
+          (locked ? ` (bỏ qua ${locked} keyframe đang khoá)` : ''), false, 2500);
+      } else {
+        await enqueue(async () => {
+          const pinned = await pinAround(job, id, frame);
+          if (pinned) await refreshStates(job, new Set());
+          const now = getCtx();
+          const s = now && ((now.st.annotation.annotations && now.st.annotation.annotations.states) || []).find((x) => x.clientID === id);
+          if (!s || currentFrame() !== frame) throw new Error('đã chuyển sang frame khác');
+          const p = turnPoints(s.points, deg);
+          commit(now, p, s);
+          toast(`${turnMsg(deg, p)} · chỉ frame này` + (pinned ? ` (ghim ${pinned} keyframe bên cạnh giữ hướng cũ)` : ''), false, 2500);
+        });
+      }
+    } catch (err) {
+      console.warn('[cuboid-helper] quay đầu lỗi:', err);
+      toast(turned ? `Chỉ quay được frame này, các keyframe khác chưa quay hết: ${err.message}. Bấm Ctrl+Z để quay lại.`
+        : `Không quay được: ${err.message}`, true, 5000);
+    } finally { turning = false; }
   }
 
   // ------------------------------------------- track: tự gom cụm ở các frame sau
@@ -1868,6 +2032,8 @@ function main() {
   }
 
   function onFrameChanged(prev, f) {
+    // Kích thước vừa đổi ở frame trước mà chưa áp: áp ngay, để track ở frame mới không còn kích thước cũ
+    for (const id of [...sizeJobs.keys()]) flushTrackSize(id);
     if (!SET.autoTrack || ![...follows.values()].some((fo) => f > fo.frame)) return;
     // CVAT đổi frame trong Redux trước, rồi mới tải point cloud của frame mới: đợi point cloud khác cái đang hiện
     const ctx0 = getCtx();
@@ -1883,7 +2049,12 @@ function main() {
         else toast(`Tự gom track: point cloud frame ${f} chưa tải xong, bỏ qua frame này`, true, 3000);
         return;
       }
-      setTimeout(() => { if (token === frameToken && currentFrame() === f) runAutoTrack(f); }, 80);
+      // Đang áp kích thước / quay đầu các keyframe: đợi xong, không gom theo kích thước và hướng cũ
+      const run = () => {
+        if (token !== frameToken || currentFrame() !== f) return;
+        if (opsRunning) setTimeout(run, 50); else runAutoTrack(f);
+      };
+      setTimeout(run, 80);
     };
     setTimeout(tick, 50);
   }
@@ -2164,12 +2335,20 @@ function main() {
       runCommand('unifySelected').then((r) => toast(r.message, !r.ok, 4000));
       return;
     }
+    if (code === 'KeyE') {
+      // Quay đầu: chỉ cần đã chọn cuboid, chuột ở view nào (2D, 3D) cũng được
+      const c = getCtx();
+      if (!c || !c.state) return; // chưa chọn cuboid: để CVAT xử lý phím như thường
+      swallow(e);
+      if (e.repeat || busy()) return;
+      doTurn(c, e.shiftKey ? -90 : 90);
+      return;
+    }
     const isMoveKey = code in KEY_DIR;
     const isRot = code === 'KeyQ';
-    const isTurn = code === 'KeyE';
     const isArrow = code in ARROW_DIR;
     const isFit = code === CFG.FIT_KEY;
-    if (!isMoveKey && !isRot && !isTurn && !isArrow && !isFit) return;
+    if (!isMoveKey && !isRot && !isArrow && !isFit) return;
     const ctx = getCtx();
     if (!ctx) return;
 
@@ -2180,7 +2359,7 @@ function main() {
         return;
       }
       swallow(e);
-      if (e.repeat) return;
+      if (e.repeat || turning || unifying) return;
       const v = hoveredView(ctx);
       if (v) doRefine(ctx, v, e.shiftKey && v === 'top'); else doFit(ctx);
       return;
@@ -2188,7 +2367,7 @@ function main() {
 
     const viewName = hoveredView(ctx);
     if (!viewName) return; // chuột không ở trên Top/Side/Front: giữ nguyên phím của CVAT
-    if ((isRot || isTurn) && viewName !== 'top') return; // Q/E chỉ dùng ở view Top
+    if (isRot && viewName !== 'top') return; // Q chỉ dùng ở view Top
     swallow(e); // chặn D (lùi frame) v.v. khi chuột ở trên view
     if (!ctx.state) { toast('Chưa chọn cuboid nào'); return; }
     if (busy()) return;
@@ -2199,15 +2378,6 @@ function main() {
       const deg = -(e.shiftKey ? CFG.ROT_STEP_FINE_DEG : CFG.ROT_STEP_DEG);
       pts[5] = normAngle(pts[5] + (deg * Math.PI) / 180);
       commit(ctx, pts);
-      return;
-    }
-    if (isTurn) {
-      // E: xoay +90° (Shift+E: −90°), đổi chỗ L và W nên khung đáy giữ nguyên
-      const deg = e.shiftKey ? -90 : 90;
-      pts[5] = normAngle(pts[5] + (deg * Math.PI) / 180);
-      [pts[6], pts[7]] = [pts[7], pts[6]];
-      commit(ctx, pts);
-      toast(`Xoay ${deg > 0 ? '+' : ''}${deg}° · yaw ${((pts[5] * 180) / Math.PI).toFixed(1)}°`, false, 900);
       return;
     }
     if (isArrow) {

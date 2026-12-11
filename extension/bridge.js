@@ -2,7 +2,7 @@
 // Chạy ở vùng tách biệt (isolated world) nên đọc được chrome.storage; script chính chạy trong trang (MAIN world)
 // thì không. Hai bên nói chuyện bằng window.postMessage, tin nhắn có trường __cuboidHelper.
 (() => {
-  const DEFAULTS = { groundLock: true, autoTrack: true, trackSyncSize: true };
+  const DEFAULTS = { groundLock: true, autoTrack: true, trackSyncSize: true, batchTurn: true };
   const KEY = 'settings';
   const pick = (o) => {
     const out = {};

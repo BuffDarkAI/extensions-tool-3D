@@ -152,25 +152,46 @@ const canvasInstance = { html: () => el, view: { views } };
 // trả về ObjectState có keyframe, keyframes { prev, next, first, last } và save() lưu lại keyframe đó
 const trackShapes = {};
 const keyframeList = () => Object.keys(trackShapes).map(Number).sort((a, b) => a - b);
+const trackOutside = new Set(); // các keyframe outside
+// Như CuboidTrack.interpolatePosition của cvat-core: mọi số nội suy tuyến tính (cả L, W, H), góc theo cung ngắn nhất
+function interpolate(a, b, k) {
+  const p = a.map((v, j) => v + (b[j] - v) * k);
+  let d = b[5] - a[5];
+  while (d > Math.PI) d -= 2 * Math.PI;
+  while (d <= -Math.PI) d += 2 * Math.PI;
+  p[5] = a[5] + d * k;
+  return p;
+}
 function trackStateAt(f) {
   const ks = keyframeList();
   const prev = ks.filter((k) => k < f).pop(), next = ks.find((k) => k > f);
-  const base = trackShapes[f] || trackShapes[prev != null ? prev : next];
+  const base = trackShapes[f] || (prev != null && next != null
+    ? interpolate(trackShapes[prev], trackShapes[next], (f - prev) / (next - prev))
+    : trackShapes[prev != null ? prev : next]);
   return {
     clientID: 99, objectType: 'track', shapeType: 'cuboid', frame: f, label: labels[0],
-    keyframe: f in trackShapes, outside: false, lock: false, points: base.slice(),
+    keyframe: f in trackShapes, outside: trackOutside.has(f in trackShapes ? f : prev), lock: false, points: base.slice(),
     keyframes: { prev: prev == null ? null : prev, next: next == null ? null : next, first: ks[0], last: ks[ks.length - 1] },
-    save() { trackShapes[f] = this.points.slice(); return Promise.resolve(this); },
+    save() {
+      if (this.keyframe || this.points.some((v, j) => v !== base[j])) trackShapes[f] = this.points.slice();
+      return Promise.resolve(trackStateAt(f));
+    },
   };
 }
+let apiDelay = 0; // ms, giả lập CVAT trả lời chậm
 const jobInstance = {
-  annotations: { get: async (f) => (Object.keys(trackShapes).length ? [trackStateAt(f)] : []) },
+  annotations: {
+    get: async (f) => {
+      if (apiDelay) await sleep(apiDelay);
+      return Object.keys(trackShapes).length ? [trackStateAt(f)] : [];
+    },
+  },
   actions: { get: async () => ({ undo: [], redo: [] }) },
 };
 const getState = () => ({
   annotation: {
     canvas: { instance: canvasInstance },
-    annotations: { activatedStateID: activated, states },
+    annotations: { activatedStateID: activated, states, zLayer: { min: 0, max: 0, cur: 0 } },
     job: { labels, instance: jobInstance },
     drawing: { activeLabelID: 2 },
     player: { frame: { number: curFrame } },
@@ -179,7 +200,13 @@ const getState = () => ({
 const notify = () => subs.forEach((fn) => fn());
 const store = {
   getState,
-  dispatch(a) { actions.push(a); if (a.type === 'ACTIVATE_OBJECT') activated = a.payload.activatedStateID; notify(); return a; },
+  dispatch(a) { actions.push(a); if (a.type === 'ACTIVATE_OBJECT') activated = a.payload.activatedStateID;
+    // Như reducer của CVAT: thay các state có trong danh sách
+    if (a.type === 'UPDATE_ANNOTATIONS_SUCCESS') {
+      for (const u of a.payload.states) { const i = states.findIndex((x) => x.clientID === u.clientID); if (i >= 0) states[i] = u; }
+    }
+    notify(); return a;
+  },
   subscribe(fn) { subs.push(fn); },
 };
 // CVAT: lưu khi canvas báo sửa xong / vẽ xong
@@ -402,14 +429,167 @@ const s1 = () => states.find((x) => x.clientID === 1).points;
   // Phím E (xoay 90°, đổi chỗ L/W): kích thước thật không đổi nên không áp cho keyframe khác
   const before0 = trackShapes[0].slice();
   mouseTo(200, 750); // view Top
+  helper.set({ batchTurn: false });
   key('KeyE');
   await sleep(1100);
+  helper.set({ batchTurn: true });
   ok('track: xoay 90° (E) không đổi kích thước keyframe khác', trackShapes[0].every((v, k) => Math.abs(v - before0[k]) < 1e-9),
     `frame 5: L ${trackShapes[5][6].toFixed(2)} W ${trackShapes[5][7].toFixed(2)} · frame 0: L ${trackShapes[0][6].toFixed(2)} W ${trackShapes[0][7].toFixed(2)}`);
   ok('E ở view Top: xoay +90°, đổi chỗ L/W', Math.abs(trackShapes[5][6] - 1.9) < 1e-6 && Math.abs(trackShapes[5][7] - 4.8) < 1e-6);
   states.pop();
   activated = 1;
   curFrame = 0;
+
+  // ---------------- Quay đầu (E)
+  // Track có keyframe 0, 5, 10 và keyframe outside 12. Kích thước thật = khung đáy theo trục x, y.
+  const near = (u, v, eps = 1e-6) => Math.abs(u - v) < eps;
+  const HALF = Math.PI / 2;
+  const setup = async (frame, opts = {}) => {
+    await sleep(700);
+    for (const k of Object.keys(trackShapes)) delete trackShapes[k];
+    trackOutside.clear();
+    for (const [k, x] of [[0, 6], [5, 8], [10, 10], [12, 11]]) if (!opts.only || opts.only.includes(k)) trackShapes[k] = tk(x);
+    if (12 in trackShapes) trackOutside.add(12);
+    const i = states.findIndex((x) => x.clientID === 99);
+    if (i >= 0) states.splice(i, 1);
+    curFrame = frame;
+    states.push({ ...trackStateAt(frame) });
+    activated = 99;
+    helper.unfollow();
+    helper.set({ batchTurn: true, trackSyncSize: true, ...(opts.set || {}) });
+    mouseTo(200, 750); // view Top
+    notify();
+    await sleep(20);
+  };
+  // Cuboid ở frame f có khung đáy dx x dy (theo trục world)? Chấp nhận mọi yaw bội của 90°.
+  const footprint = (f, dx, dy) => {
+    const s = trackStateAt(f).points, q = Math.round(s[5] / HALF);
+    if (!near(s[5], q * HALF)) return false;
+    return q % 2 ? near(s[6], dy) && near(s[7], dx) : near(s[6], dx) && near(s[7], dy);
+  };
+  const show = (f) => { const s = trackStateAt(f).points; return `f${f}: yaw ${(s[5] * 180 / Math.PI).toFixed(0)} L ${f2(s[6])} W ${f2(s[7])}`; };
+  const upTo = (n, skip = []) => [...Array(n + 1).keys()].filter((f) => !skip.includes(f));
+  const KF = [0, 5, 10, 12];
+  const shows = (fs_) => fs_.map(show).join(' · ');
+
+  // Quay hàng loạt bật: mọi keyframe (cả outside) quay theo, không frame nào bị méo
+  await setup(5);
+  key('KeyE');
+  await sleep(300);
+  ok('E hàng loạt: mọi keyframe quay +90° cùng nhau', KF.every((f) => near(trackShapes[f][5], HALF)), shows(KF));
+  ok('E hàng loạt: không frame nào đổi kích thước', upTo(12).every((f) => footprint(f, 4.5, 1.9)), shows([2, 7, 11]));
+  ok('E hàng loạt: không thêm keyframe, vẫn giữ outside', keyframeList().join() === '0,5,10,12' && trackOutside.has(12), keyframeList().join());
+  key('KeyE', { shiftKey: true });
+  await sleep(300);
+  ok('Shift+E hàng loạt: quay ngược, về đúng như cũ', KF.every((f) => near(trackShapes[f][5], 0) && near(trackShapes[f][6], 4.5)), lastToast());
+  key('KeyE');
+  await sleep(300);
+  key('KeyE');
+  await sleep(300);
+  ok('E 2 lần: quay đầu 180°, kích thước như cũ', KF.every((f) => near(Math.abs(trackShapes[f][5]), Math.PI) &&
+    near(trackShapes[f][6], 4.5) && near(trackShapes[f][7], 1.9)), shows(KF));
+
+  await setup(3); // frame đang xem chưa là keyframe
+  key('KeyE');
+  await sleep(300);
+  ok('E hàng loạt ở frame chưa là keyframe: không méo', upTo(12).every((f) => footprint(f, 4.5, 1.9)), shows([0, 2, 3, 4, 7]));
+
+  // Quay hàng loạt rồi đổi kích thước (D ở view Top: nới mặt phải, theo trục x)
+  await setup(5);
+  key('KeyE');
+  await sleep(700);
+  key('KeyD');
+  await sleep(1100);
+  ok('E hàng loạt rồi D: mọi frame nhận đúng kích thước mới', upTo(12).every((f) => footprint(f, 4.52, 1.9)), shows([0, 2, 5, 10, 12]));
+  await setup(5);
+  key('KeyD');
+  await sleep(30);
+  key('KeyE');
+  await sleep(1300);
+  ok('D rồi E ngay (chưa kịp áp): đúng trục', upTo(12).every((f) => footprint(f, 4.52, 1.9)), shows(KF));
+
+  // Quay hàng loạt tắt: chỉ frame đang xem quay
+  await setup(5, { set: { batchTurn: false } });
+  key('KeyE');
+  await sleep(300);
+  ok('tắt hàng loạt, E: frame đang xem quay', near(trackShapes[5][5], HALF) && near(trackShapes[5][6], 1.9), show(5));
+  ok('tắt hàng loạt, E: frame khác giữ góc và kích thước', upTo(12, [5]).every((f) => {
+    const s = trackStateAt(f).points;
+    return near(s[5], 0) && near(s[6], 4.5) && near(s[7], 1.9);
+  }), shows([3, 4, 6, 8]));
+  await sleep(600);
+  key('KeyD');
+  await sleep(1100);
+  ok('tắt hàng loạt, E rồi D: L/W frame khác không bị đổi chỗ', upTo(12).every((f) => footprint(f, 4.52, 1.9)), shows([0, 4, 5, 6, 10, 12]));
+  key('KeyU');
+  await sleep(400);
+  ok('tắt hàng loạt, E rồi U: L/W frame khác không bị đổi chỗ', upTo(12).every((f) => footprint(f, 4.52, 1.9)), lastToast());
+  key('KeyE', { shiftKey: true });
+  await sleep(300);
+  ok('tắt hàng loạt: Shift+E quay frame đó về như cũ', near(trackShapes[5][5], 0) && near(trackShapes[5][6], 4.52), show(5));
+  await setup(0, { only: [0], set: { batchTurn: false } });
+  key('KeyE');
+  await sleep(300);
+  ok('tắt hàng loạt, không có keyframe sau: không thêm keyframe', keyframeList().join() === '0' && footprint(3, 4.5, 1.9), keyframeList().join());
+
+  // Xe rẽ thật (yaw 0 -> 90, L/W không đổi chỗ): đổi kích thước không được coi là quay đầu
+  await setup(5);
+  trackShapes[10][5] = HALF; trackShapes[12][5] = HALF;
+  key('KeyD');
+  await sleep(1100);
+  ok('xe rẽ thật 90°: đổi L không làm đổi chỗ L/W frame khác', near(trackShapes[10][6], 4.52) && near(trackShapes[10][7], 1.9), shows([5, 10]));
+
+  // E ở mọi view, kể cả view 3D, miễn đã chọn cuboid
+  for (const [nm, x, y] of [['Side', 640, 750], ['Front', 1000, 750], ['3D', 640, 300]]) {
+    await setup(5);
+    mouseTo(x, y);
+    ev = key('KeyE');
+    await sleep(300);
+    ok(`E khi chuột ở view ${nm}: quay đầu được`, ev.defaultPrevented && KF.every((f) => near(trackShapes[f][5], HALF)), show(5));
+  }
+  activated = null;
+  ev = key('KeyE');
+  ok('E ở view 3D khi chưa chọn cuboid: không chặn phím', !ev.defaultPrevented);
+
+  // CVAT trả lời chậm: bấm E liên tục không làm các keyframe lệch nhau
+  await setup(5);
+  apiDelay = 40;
+  key('KeyE');
+  key('KeyE');
+  await sleep(50);
+  key('KeyE');
+  await sleep(900);
+  ok('E liên tục khi CVAT chậm: keyframe vẫn cùng hướng', !near(trackShapes[5][5], 0) && KF.every((f) => near(trackShapes[f][5], trackShapes[5][5])), shows(KF));
+  // Đổi kích thước rồi sang frame sau ngay: frame mới trên màn hình có kích thước mới
+  await setup(5);
+  key('KeyD');
+  await sleep(30);
+  curFrame = 6;
+  states.splice(states.findIndex((x) => x.clientID === 99), 1, { ...trackStateAt(6) });
+  notify();
+  await sleep(700);
+  ok('D rồi sang frame sau ngay: frame sau có kích thước mới', near(states.find((x) => x.clientID === 99).points[6], 4.52), show(6));
+  apiDelay = 0;
+
+  // Shape: E chỉ quay cuboid đó
+  activated = 1;
+  await sleep(700);
+  before = s1().slice();
+  mouseTo(640, 300);
+  key('KeyE');
+  p = s1();
+  ok('E với shape ở view 3D: quay 90°, đổi chỗ L/W', near(p[6], before[7]) && near(p[7], before[6]));
+  await sleep(600);
+  key('KeyE', { shiftKey: true });
+  const upd = actions.filter((x) => x.type === 'UPDATE_ANNOTATIONS_SUCCESS');
+  ok('cập nhật giao diện: minZ/maxZ hợp lệ', upd.length > 0 && upd.every((x) => Number.isFinite(x.payload.minZ) && Number.isFinite(x.payload.maxZ)));
+  states.splice(states.findIndex((x) => x.clientID === 99), 1);
+  for (const k of Object.keys(trackShapes)) delete trackShapes[k];
+  trackOutside.clear();
+  helper.unfollow();
+  curFrame = 0;
+  activated = 1;
+  notify();
 
   // Phím mũi tên: dời cuboid theo hướng phím trên màn hình (view Top: → = +x, ↑ = +y), không đổi kích thước
   await sleep(600);
@@ -549,15 +729,15 @@ const s1 = () => states.find((x) => x.clientID === 1).points;
   vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'extension', 'bridge.js'), 'utf8'), sandbox);
   await sleep(100);
   // Popup tắt "tự gom track" và "tự dính mặt đất"
-  sandbox.chrome.storage.local.set({ settings: { groundLock: false, autoTrack: false, trackSyncSize: true } });
+  sandbox.chrome.storage.local.set({ settings: { groundLock: false, autoTrack: false, trackSyncSize: true, batchTurn: false } });
   await sleep(100);
   let cs = helper.check();
-  ok('popup tắt công tắc: trang nhận ngay', cs.groundLock === false && cs.autoTrack === false && cs.trackSyncSize === true,
+  ok('popup tắt công tắc: trang nhận ngay', cs.groundLock === false && cs.autoTrack === false && cs.trackSyncSize === true && cs.batchTurn === false,
     `groundLock ${cs.groundLock}, autoTrack ${cs.autoTrack}, trackSyncSize ${cs.trackSyncSize}`);
   // Bấm J trong trang: popup (chrome.storage) cũng đổi theo
   key('KeyJ');
   await sleep(100);
-  ok('phím J trong trang: lưu về extension', chromeStore.settings && chromeStore.settings.groundLock === true && helper.check().groundLock === true,
+  ok('phím J trong trang: lưu về extension', chromeStore.settings && chromeStore.settings.groundLock === true && chromeStore.settings.batchTurn === false && helper.check().groundLock === true,
     JSON.stringify(chromeStore.settings));
   // Như Chrome: gửi tin cho mọi bộ nghe, chờ bộ nào trả lời
   const sendRuntime = (msg) => new Promise((resolve) => {

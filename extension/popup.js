@@ -1,5 +1,5 @@
-// Popup: 3 công tắc lưu trong chrome.storage.local; bridge.js trong trang CVAT gửi thay đổi vào script ngay.
-const DEFAULTS = { groundLock: true, autoTrack: true, trackSyncSize: true };
+// Popup: các công tắc lưu trong chrome.storage.local; bridge.js trong trang CVAT gửi thay đổi vào script ngay.
+const DEFAULTS = { groundLock: true, autoTrack: true, trackSyncSize: true, batchTurn: true };
 const KEY = 'settings';
 const $ = (id) => document.getElementById(id);
 
