@@ -763,6 +763,109 @@ const s1 = () => states.find((x) => x.clientID === 1).points;
   sandbox.chrome.storage.local.set({ settings: { groundLock: true, autoTrack: true, trackSyncSize: true } });
   await sleep(100);
 
+  // ---------------- , . xoay; Ctrl+A / C / V / Delete cả frame
+  {
+    activated = 1;
+    await sleep(700);
+    for (const [x, y] of [[640, 300], [640, 750]]) {
+      mouseTo(x, y);
+      before = s1().slice();
+      key('Comma');
+      ok(', xoay +1° (view 3D và Side)', near(s1()[5] - before[5], Math.PI / 180) && near(s1()[6], before[6]));
+      await sleep(550);
+      key('Period', { shiftKey: true });
+      ok('Shift+. xoay −0.2°', near(s1()[5] - before[5], (0.8 * Math.PI) / 180));
+      await sleep(550);
+    }
+
+    // CVAT giả có shape theo frame và 1 track (id 99), như cvat-core: put, delete, outside, keyframe
+    const shapes = [];
+    let seq = 500;
+    const view_ = (o) => ({ ...o, points: o.points.slice(), delete: async () => { if (!o.lock) shapes.splice(shapes.indexOf(o), 1); return !o.lock; } });
+    class FakeState { constructor(d) { if (!Number.isInteger(d.frame)) throw new Error('frame'); Object.assign(this, d, { clientID: null }); } }
+    const trackAt = (f) => {
+      const s = trackStateAt(f), was = s.outside;
+      s.save = async () => {
+        trackShapes[f] = s.points.slice();
+        if (s.outside) trackOutside.add(f); else trackOutside.delete(f);
+        return s;
+      };
+      return Object.assign(s, { outside: !!was });
+    };
+    const old = { ...jobInstance.annotations };
+    jobInstance.stopFrame = 12;
+    jobInstance.annotations.get = async (f) => {
+      const out = shapes.filter((o) => o.frame === f).map((o) => Object.assign(Object.create(FakeState.prototype), view_(o)));
+      if (keyframeList().length) out.push(Object.assign(Object.create(FakeState.prototype), trackAt(f), {}));
+      // save() của track đọc từ chính đối tượng trả về
+      const t = out.find((x) => x.clientID === 99);
+      if (t) t.save = async () => { trackShapes[f] = t.points.slice(); if (t.outside) trackOutside.add(f); else trackOutside.delete(f); return t; };
+      return out;
+    };
+    jobInstance.annotations.put = async (list) => {
+      for (const s of list) { if (!(s instanceof FakeState) || s.clientID !== null) throw new Error('put sai kiểu'); shapes.push({ ...s, clientID: seq++ }); }
+    };
+    const realDispatch = store.dispatch;
+    store.dispatch = (a) => { if (a.type === 'FETCH_ANNOTATIONS_SUCCESS') states.splice(0, states.length, ...a.payload.states); return realDispatch(a); };
+    const keep = states.slice();
+    const load = async (f) => { states.splice(0, states.length, ...(await jobInstance.annotations.get(f))); curFrame = f; notify(); await sleep(250); };
+    const ctrl = { ctrlKey: true };
+    const at = (f) => shapes.filter((o) => o.frame === f);
+
+    helper.set({ autoTrack: false });
+    for (const k of Object.keys(trackShapes)) delete trackShapes[k];
+    trackOutside.clear();
+    trackShapes[0] = tk(6); trackShapes[10] = tk(16);
+    shapes.push({ clientID: 101, objectType: 'shape', shapeType: 'cuboid', frame: 3, label: labels[0], points: tk(20), attributes: { 7: 'a' } });
+    shapes.push({ clientID: 102, objectType: 'shape', shapeType: 'cuboid', frame: 3, label: labels[1], points: tk(30), attributes: {}, lock: true });
+    activated = null;
+    await load(3);
+    ok('Delete / Ctrl+C / Ctrl+V khi chưa Ctrl+A: để CVAT xử lý', !key('Delete').defaultPrevented && !key('KeyC', ctrl).defaultPrevented && !key('KeyV', ctrl).defaultPrevented);
+    ok('Ctrl+A: chọn 3 object, chặn phím trình duyệt', key('KeyA', ctrl).defaultPrevented && /Đã chọn 3/.test(lastToast()), lastToast());
+    key('KeyC', ctrl);
+    const src = trackStateAt(3).points.slice();
+    await load(6);
+    const past = trackStateAt(2).points.slice();
+    key('KeyV', ctrl);
+    await sleep(100);
+    ok('Ctrl+V ở frame khác: shape giữ nguyên vị trí, nhãn, thuộc tính', at(6).length === 2 && near(at(6)[0].points[0], 20) && near(at(6)[1].points[0], 30) &&
+      at(6)[0].attributes[7] === 'a' && at(6)[1].label.id === 2 && at(3).length === 2, lastToast());
+    ok('Ctrl+V: track về đúng vị trí đã chép, không tạo track trùng', trackShapes[6] && src.every((v, k) => near(v, trackShapes[6][k])) && !shapes.some((o) => o.objectType === 'track'));
+    ok('Ctrl+V: giao diện hiện đủ object', states.length === 3);
+    key('KeyV', ctrl);
+    await sleep(100);
+    ok('Ctrl+V lần 2 cùng frame: không trùng', at(6).length === 2, lastToast());
+    ok('frame trước chỗ dán vẫn còn keyframe gốc', near(trackShapes[0][0], 6) && past.length === 16);
+
+    // Xoá frame 3: frame 2, 4 giữ track; object khoá còn lại
+    await load(3);
+    const t4 = trackStateAt(4).points.slice();
+    key('KeyA', ctrl);
+    ev = key('Delete');
+    await sleep(100);
+    ok('Delete cả frame: xoá shape, bỏ qua object khoá', ev.defaultPrevented && at(3).length === 1 && at(3)[0].lock && at(6).length === 2, lastToast());
+    ok('Delete cả frame: track chỉ ẩn ở frame này', trackStateAt(3).outside && !trackStateAt(2).outside && !trackStateAt(4).outside && !trackStateAt(6).outside &&
+      t4.every((v, k) => near(v, trackStateAt(4).points[k])), keyframeList().join());
+    ok('sau khi xoá: Delete lại là của CVAT', !key('Delete').defaultPrevented);
+    key('KeyA', ctrl);
+    pointer('pointerdown', 20, 20);
+    ok('bấm chuột: bỏ chọn cả frame, Delete để CVAT xử lý', !key('Delete').defaultPrevented && at(3).length === 1);
+    // Track đã bị xoá hẳn: dán thì tạo track mới
+    for (const k of Object.keys(trackShapes)) delete trackShapes[k];
+    trackOutside.clear();
+    await load(8);
+    key('KeyV', ctrl);
+    await sleep(100);
+    ok('dán track đã bị xoá: tạo track mới', at(8).filter((o) => o.objectType === 'track').length === 1 && at(8).length === 3, lastToast());
+
+    Object.assign(jobInstance.annotations, old);
+    store.dispatch = realDispatch;
+    states.splice(0, states.length, ...keep);
+    curFrame = 0;
+    notify();
+    await sleep(100);
+  }
+
   // Phím G khi không chọn gì: không chặn (để CVAT dùng G như thường)
   activated = null;
   mouseTo(640, 300);

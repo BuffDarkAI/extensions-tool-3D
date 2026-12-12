@@ -1,0 +1,16 @@
+# Push tag v* -> test, đóng gói, đăng zip lên Releases
+name: release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: node test/fit.test.js && node test/browser.test.js && node build-extension.js
+      - run: gh release create "$GITHUB_REF_NAME" dist/*.zip --title "$GITHUB_REF_NAME" --notes "Tải file cvat3d-cuboid-helper-*.zip, giải nén, rồi Load unpacked trong chrome://extensions."
+        env:
+          GH_TOKEN: ${{ github.token }}

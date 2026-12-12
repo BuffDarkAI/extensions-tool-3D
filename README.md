@@ -5,7 +5,7 @@ Extension cho Chrome/Edge, thêm các công cụ fit cuboid nhanh vào giao di�
 ## Cài extension (Chrome, Edge)
 
 1. Mở `chrome://extensions` (Edge: `edge://extensions`), bật **Developer mode** (góc trên bên phải).
-2. Bấm **Load unpacked**, chọn thư mục `dist/cvat3d-cuboid-helper` (hoặc thư mục giải nén từ file `cvat3d-cuboid-helper-0.5.0.zip`). Chọn thư mục, không chọn file bên trong.
+2. Bấm **Load unpacked**, chọn thư mục `dist/cvat3d-cuboid-helper` (hoặc thư mục giải nén từ file `cvat3d-cuboid-helper-0.6.0.zip`). Chọn thư mục, không chọn file bên trong.
 3. Bấm biểu tượng ghim (🧩) trên thanh công cụ và ghim **CVAT 3D Cuboid Helper** để bấm mở popup cho nhanh.
 4. Mở (hoặc F5) trang job 3D. Bấm vào biểu tượng của extension: popup hiện **Đã kết nối job 3D · ... điểm** là xong.
 
@@ -51,6 +51,9 @@ Popup cũng cho biết trạng thái trang đang mở: đã kết nối job 3D (
 | **Shift + WASD** | như trên | Đảo lại: Shift+W/D thu mặt trên/phải, Shift+S/A nới mặt dưới/trái |
 | **Q** | chuột ở trên view Top | Xoay yaw −1° (giữ Shift: −0,2°) |
 | **E** | khi đang chọn 1 cuboid, chuột ở view 2D hay 3D đều được | Quay đầu +90° (Shift+E: −90°, bấm 2 lần: 180°). L và W đổi chỗ cho nhau nên khung đáy giữ nguyên, chỉ đổi hướng đầu xe. Xem phần "Quay đầu (phím E)". |
+| **,** / **.** | khi đang chọn 1 cuboid, chuột ở view nào cũng được | Xoay +1° (sang trái) / −1° (sang phải). Giữ Shift: 0,2°. |
+| **Ctrl+A** | trong job 3D | Chọn mọi cuboid của frame đang xem (viền vàng). Sau đó **Ctrl+C** để chép, **Delete** để xoá khỏi frame này. Esc hoặc bấm chuột để bỏ chọn. |
+| **Ctrl+V** | sau khi chép cả frame | Dán vào frame đang xem, giữ nguyên vị trí, góc, kích thước. Xem phần "Chép, dán, xoá cả frame". |
 | **↑ ↓ ← →** | chuột ở trên view Top, Side hoặc Front | Dời cuboid 5 cm theo hướng mũi tên trên màn hình (giữ Shift: 1 cm). Kích thước và góc giữ nguyên. Khi khoá sát mặt đất bật, chỉ dời theo mặt ngang và đáy luôn sát đất (↑/↓ ở view Side/Front không có tác dụng). |
 | **] / [** | trong job 3D | Điểm to hơn / nhỏ hơn (nhớ cho lần sau) |
 | **B** | trong job 3D | Đổi độ sáng điểm: 0 (gốc) → 1 → 2 → 3 |
@@ -71,6 +74,16 @@ Với cuboid dạng **track**, CVAT nội suy kích thước và góc giữa 2 k
 - **Tắt**: chỉ frame đang xem quay. Nếu cần, tool ghim frame liền trước và liền sau thành keyframe (giữ hướng cũ) để các frame khác không bị ảnh hưởng. Nếu track không có keyframe nào phía sau thì các frame sau đi theo hướng mới như bình thường của CVAT.
 
 Mỗi keyframe được quay hoặc ghim là một bước Ctrl+Z riêng. Muốn quay ngược lại cả track khi đang bật hàng loạt, bấm **Shift+E** là nhanh nhất. Track đang khoá (lock) không quay được.
+
+## Chép, dán, xoá cả frame
+
+1. Ở frame nguồn bấm **Ctrl+A**, rồi **Ctrl+C**.
+2. Sang frame khác bấm **Ctrl+V**. Dán được vào nhiều frame liên tiếp.
+
+- **Shape** được tạo mới ở frame đích. **Track** vẫn còn trong job thì không tạo track trùng: tool đặt track đó về đúng vị trí đã chép ở frame đích (thành keyframe). Track đã bị xoá thì tạo track mới. Dán lặp lại vào cùng frame không tạo object trùng.
+- **Delete** sau Ctrl+A chỉ xoá ở frame đang xem. Shape bị xoá hẳn. Track được đặt outside ở frame này, các frame khác giữ nguyên. Muốn xoá cả track ở mọi frame thì chọn riêng track đó rồi bấm Delete như bình thường của CVAT.
+- Object đang khoá (lock) được bỏ qua. Mỗi object xoá hoặc track đặt lại là một hoặc hai bước Ctrl+Z.
+- Không bấm Ctrl+A thì Ctrl+C, Ctrl+V, Delete hoạt động như cũ của CVAT cho 1 object. Chỉ dán được trong cùng một job.
 
 ## Tự gom track ở frame sau
 

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "CVAT 3D Cuboid Helper",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Tự fit cuboid theo cụm điểm (G, Ctrl+click), gom lại theo view 2D, giữ cuboid sát mặt đất, tự gom track ở frame sau trong CVAT 3D.",
   "minimum_chrome_version": "111",
   "permissions": ["storage"],

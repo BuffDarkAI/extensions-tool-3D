@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CVAT 3D Cuboid Helper (auto-fit + WASD)
 // @namespace    tool_3d
-// @version      0.5.0
+// @version      0.6.0
 // @description  Tự fit cuboid theo cụm điểm (G, Ctrl+click), gom lại theo view 2D, giữ cuboid sát mặt đất, nới/thu từng mặt bằng WASD trong CVAT 3D.
 // @match        http://localhost:8080/*
 // @match        http://127.0.0.1:8080/*
@@ -39,6 +39,9 @@
 //   Q            : (chỉ ở view Top) xoay yaw −1°, Shift: −0.2°
 //   E            : (chọn cuboid là bấm được, chuột ở view 2D hay 3D đều được) quay đầu +90° (Shift+E: −90°), đổi chỗ
 //                  L và W nên khung đáy giữ nguyên. Track: quay cả mọi keyframe (tắt "quay đầu hàng loạt": chỉ frame này)
+//   , / .        : xoay cuboid đang chọn +1° (trái) / −1° (phải), Shift: 0.2°, chuột ở view nào cũng được
+//   Ctrl+A       : chọn mọi cuboid của frame đang xem, rồi: Ctrl+C chép, Delete xoá khỏi frame này (Esc hoặc bấm chuột: bỏ chọn)
+//   Ctrl+V       : sau khi chép cả frame: dán vào frame đang xem, giữ nguyên vị trí, góc, kích thước
 //   ↑ ↓ ← →      : (chuột trên view Top/Side/Front) dời cuboid 5 cm theo hướng phím, Shift: 1 cm
 //   ] / [        : điểm to hơn / nhỏ hơn
 //   B            : đổi độ sáng điểm (0 = gốc, 1, 2, 3)
@@ -46,7 +49,7 @@
 (function () {
 function main() {
   'use strict';
-  const VERSION = '0.5.0';
+  const VERSION = '0.6.0';
 
   // ---------------------------------------------------------------- config
   const CFG = {
@@ -1355,11 +1358,12 @@ function main() {
       const s = ann && ann.annotations && (ann.annotations.states || []).find((x) => x.clientID === pending.id);
       if (s && samePoints(s.points, pending.points)) { pending = null; verified = true; }
     }
-    // Đổi frame: tự gom cụm cho các track đang theo
     const f = currentFrame();
     if (f != null && f !== lastFrame) {
       const prev = lastFrame;
       lastFrame = f;
+      clearFrameSel();
+      // Đổi frame: tự gom cụm cho các track đang theo
       if (prev != null) onFrameChanged(prev, f);
     }
   }
@@ -1998,6 +2002,158 @@ function main() {
     } finally { turning = false; }
   }
 
+  // ------------------------------------------- cả frame: Ctrl+A, rồi Ctrl+C / Delete; Ctrl+V ở frame khác
+  let frameSel = null;  // { frame, ids } sau Ctrl+A
+  let frameClip = null; // { job, frame, items } sau Ctrl+A, Ctrl+C
+  const isCuboid = (s) => String(s.shapeType).toLowerCase() === 'cuboid';
+
+  function clearFrameSel() {
+    if (!frameSel) return;
+    frameSel = null;
+    clearOverlay('sel');
+  }
+
+  function selectFrame(ctx) {
+    const all = (ctx.st.annotation.annotations.states || []).filter((s) => isCuboid(s) && !s.outside && !s.isGroundTruth);
+    clearFrameSel();
+    if (!all.length) { toast('Frame này không có cuboid nào để chọn'); return; }
+    frameSel = { frame: currentFrame(), ids: new Set(all.map((s) => s.clientID)) };
+    const cloud = getCloud(ctx);
+    if (cloud) {
+      const edges = all.map((s) => boxEdges(s.points));
+      const arr = new Float32Array(edges.reduce((n, e) => n + e.length, 0));
+      let o = 0;
+      for (const e of edges) { arr.set(e, o); o += e.length; }
+      try { showOverlay(ctx, cloud.obj, arr, 'sel', [1, 0.85, 0.1], 1.2, 0); } catch (err) { /* bỏ qua */ }
+    }
+    toast(`Đã chọn ${all.length} object của frame ${frameSel.frame}. Ctrl+C: chép · Delete: xoá khỏi frame này · Esc: bỏ chọn`, false, 4000);
+  }
+
+  function copyFrame(ctx) {
+    const items = ctx.st.annotation.annotations.states.filter((s) => frameSel.ids.has(s.clientID)).map((s) => ({
+      id: s.clientID,
+      data: {
+        objectType: s.objectType, shapeType: s.shapeType, label: s.label, attributes: { ...s.attributes }, points: s.points.slice(),
+        occluded: !!s.occluded, zOrder: s.zOrder || 0, rotation: 0, descriptions: [...(s.descriptions || [])],
+      },
+      State: s.constructor, // lớp ObjectState của cvat-core, cần để tạo object mới
+    }));
+    frameClip = { job: getJob(), frame: frameSel.frame, items };
+    toast(`Đã chép ${items.length} object của frame ${frameClip.frame}. Sang frame khác bấm Ctrl+V để dán.`, false, 3000);
+  }
+
+  // Nạp lại toàn bộ object của frame đang xem lên giao diện (sau khi thêm/xoá object)
+  async function reloadFrame(job) {
+    const st = store.getState(), ann = st.annotation.annotations || {};
+    const allTracks = !!(st.settings && st.settings.workspace && st.settings.workspace.showAllInterpolationTracks);
+    const states = (await job.annotations.get(currentFrame(), allTracks, ann.filters || [])).concat((ann.states || []).filter((s) => s.isGroundTruth));
+    const history = await job.actions.get();
+    const z = states.map((s) => s.zOrder || 0);
+    store.dispatch({
+      type: 'FETCH_ANNOTATIONS_SUCCESS',
+      payload: { states, intervals: [], history, minZ: Math.min(0, ...z), maxZ: Math.max(0, ...z) },
+    });
+  }
+
+  // Chạy 1 việc sửa cả frame: khoá các phím sửa khác trong lúc chạy, lỗi giữa chừng vẫn nạp lại giao diện
+  async function runFrameOp(name, fn) {
+    const job = getJob();
+    if (!job) { toast(`Không ${name} được: không đọc được annotations của job trên CVAT này.`, true); return; }
+    if (busy()) { toast('Đang lưu thay đổi trước, bấm lại sau giây lát'); return; }
+    const frame = currentFrame();
+    unifying = true;
+    try {
+      for (const id of [...sizeJobs.keys()]) flushTrackSize(id);
+      await enqueue(async () => {
+        let msg;
+        try { msg = await fn(job, frame); } finally { await reloadFrame(job); }
+        toast(msg, false, 4000);
+      });
+    } catch (err) {
+      console.warn(`[cuboid-helper] ${name} lỗi:`, err);
+      toast(`Lỗi khi ${name}: ${err.message}. Bấm Ctrl+Z để hoàn tác phần đã làm.`, true, 6000);
+    } finally { unifying = false; }
+  }
+
+  // Xoá khỏi frame này. Shape: xoá hẳn. Track: xoá của CVAT mất track ở MỌI frame, nên chỉ đặt outside ở frame này và
+  // ghim frame kế tiếp (nếu track còn hiện ở đó) để các frame sau giữ nguyên.
+  function deleteFrame() {
+    const { ids } = frameSel;
+    clearFrameSel();
+    return runFrameOp('xoá', async (job, frame) => {
+      let shapes = 0, tracks = 0, locked = 0;
+      for (const s of (await job.annotations.get(frame, true, [])).filter((x) => ids.has(x.clientID))) {
+        if (s.lock) { locked++; continue; }
+        if (!isTrack(s)) { if (await s.delete(frame, false)) shapes++; continue; }
+        const last = s.keyframes && s.keyframes.next != null ? s.keyframes.next : job.stopFrame;
+        for (let f = frame + 1; f <= last; f++) {
+          const n = await stateAt(job, s.clientID, f);
+          if (!n) continue; // frame bị xoá: lấy frame kế tiếp
+          if (!n.keyframe && !n.outside) { n.keyframe = true; await n.save(); }
+          break;
+        }
+        s.outside = true;
+        await s.save();
+        follows.delete(s.clientID);
+        tracks++;
+      }
+      return `Frame ${frame}: đã xoá ${shapes} shape, ẩn ${tracks} track (track vẫn còn ở các frame khác)` +
+        (locked ? `, bỏ qua ${locked} object đang khoá` : '');
+    });
+  }
+
+  // Dán vào frame đang xem. Track còn trong job: đặt đúng vị trí đã chép thành keyframe (không tạo track trùng).
+  // Shape, hoặc track đã bị xoá: tạo object mới. Object y hệt đã có sẵn ở frame này thì bỏ qua (bấm Ctrl+V 2 lần).
+  function pasteFrame() {
+    const clip = frameClip;
+    if (clip.job !== getJob()) { toast('Object đã chép thuộc job khác, không dán được ở đây.', true); return undefined; }
+    return runFrameOp('dán', async (job, frame) => {
+      const here = await job.annotations.get(frame, true, []);
+      const same = (a, b) => a.every((v, k) => Math.abs(v - b[k]) < 1e-6);
+      const fresh = [];
+      let moved = 0, dup = 0, locked = 0;
+      for (const { id, data, State } of clip.items) {
+        const s = isTrack(data) && here.find((x) => x.clientID === id);
+        if (s) {
+          if (s.lock) { locked++; continue; }
+          if (!s.outside && s.keyframe && same(data.points, s.points)) { dup++; continue; }
+          s.points = data.points.slice();
+          s.keyframe = true;
+          if (s.outside) s.outside = false;
+          await s.save();
+          moved++;
+        } else if (here.some((x) => isCuboid(x) && !x.outside && x.objectType === data.objectType && x.label.id === data.label.id && same(data.points, x.points))) dup++;
+        else fresh.push(new State({ ...data, attributes: { ...data.attributes }, points: data.points.slice(), frame }));
+      }
+      if (fresh.length) await job.annotations.put(fresh);
+      return `Dán từ frame ${clip.frame} sang frame ${frame}: tạo ${fresh.length} object, đặt lại ${moved} track` +
+        (dup ? `, ${dup} object đã có sẵn đúng chỗ` : '') + (locked ? `, bỏ qua ${locked} track đang khoá` : '');
+    });
+  }
+
+  // Trả về true nếu đã xử lý phím
+  function onFrameKey(e) {
+    const mod = (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey;
+    const del = e.code === 'Delete' && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey;
+    if (e.code === 'Escape') { clearFrameSel(); return false; }
+    if (!del && !(mod && ['KeyA', 'KeyC', 'KeyV'].includes(e.code))) return false;
+    const ctx = getCtx();
+    if (!ctx) return false;
+    if (e.code === 'KeyC' && !frameSel) {
+      if (ctx.rawState) frameClip = null; // chép 1 object kiểu CVAT: Ctrl+V sau đó là của CVAT
+      return false;
+    }
+    if ((del && !frameSel) || (e.code === 'KeyV' && !frameClip)) return false;
+    swallow(e);
+    if (e.repeat) return true;
+    if (del) deleteFrame();
+    else if (e.code === 'KeyA') selectFrame(ctx);
+    else if (e.code === 'KeyC') copyFrame(ctx);
+    else pasteFrame();
+    return true;
+  }
+  window.addEventListener('pointerdown', clearFrameSel, true);
+
   // ------------------------------------------- track: tự gom cụm ở các frame sau
   // Track bạn vừa chỉnh (G, WASD, kéo, mũi tên...) được "theo". Sang frame sau (lớn hơn frame vừa chỉnh), khi point
   // cloud của frame đó tải xong, tool gom cụm kiểu track (chỉ dời, giữ kích thước) từ vị trí đoán theo vận tốc,
@@ -2312,7 +2468,8 @@ function main() {
 
   function onKeyDown(e) {
     if (drag && e.code === 'Escape') { swallow(e); cancelDrag('Huỷ kéo'); return; }
-    if (isTyping(e.target) || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (isTyping(e.target) || onFrameKey(e)) return;
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
     const code = e.code;
     if (code === 'BracketRight' || code === 'BracketLeft' || code === 'KeyB') {
       if (!getCtx()) return;
@@ -2342,6 +2499,18 @@ function main() {
       swallow(e);
       if (e.repeat || busy()) return;
       doTurn(c, e.shiftKey ? -90 : 90);
+      return;
+    }
+    if (code === 'Comma' || code === 'Period') {
+      const c = getCtx();
+      if (!c || !c.state) return;
+      swallow(e);
+      if (busy()) return;
+      const deg = (code === 'Comma' ? 1 : -1) * (e.shiftKey ? CFG.ROT_STEP_FINE_DEG : CFG.ROT_STEP_DEG);
+      const p = c.state.points.slice();
+      p[5] = normAngle(p[5] + (deg * Math.PI) / 180);
+      commit(c, p);
+      toast(`Xoay ${deg > 0 ? '+' : ''}${deg}° · yaw ${((p[5] * 180) / Math.PI).toFixed(1)}°`, false, 900);
       return;
     }
     const isMoveKey = code in KEY_DIR;
